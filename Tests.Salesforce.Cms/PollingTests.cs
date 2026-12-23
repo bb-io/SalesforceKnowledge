@@ -14,8 +14,8 @@ public class PollingTests : TestBase
     {
         // Arrange
         var polling = new ArticlePollingList(InvocationContext);
-        var memory = new DateMemory { LastInteractionDate = new DateTime(2026, 02, 20, 9, 54, 0, DateTimeKind.Utc) };
-        var request = new PollingEventRequest<DateMemory> { Memory = memory };
+        var memory = new DateAndProcessedIdsMemory { LastInteractionDate = new DateTime(2026, 02, 20, 9, 54, 0, DateTimeKind.Utc) };
+        var request = new PollingEventRequest<DateAndProcessedIdsMemory> { Memory = memory };
 
         // Act
         var result = await polling.OnArticlesUpdated(request);
@@ -30,8 +30,8 @@ public class PollingTests : TestBase
     {
         // Arrange
         var polling = new ArticlePollingList(InvocationContext);
-        var memory = new DateMemory { LastInteractionDate = new DateTime(2026, 02, 20, 9, 0, 0, DateTimeKind.Utc) };
-        var request = new PollingEventRequest<DateMemory> { Memory = memory };
+        var memory = new DateAndProcessedIdsMemory { LastInteractionDate = new DateTime(2026, 02, 20, 9, 0, 0, DateTimeKind.Utc) };
+        var request = new PollingEventRequest<DateAndProcessedIdsMemory> { Memory = memory };
 
         // Act
         var result = await polling.OnArticlesCreated(request);
@@ -46,8 +46,8 @@ public class PollingTests : TestBase
     {
         // Arrange
         var polling = new ArticlePollingList(InvocationContext);
-        var memory = new DateMemory { LastInteractionDate = new DateTime(2026, 02, 19, 10, 0, 0, DateTimeKind.Utc) };
-        var request = new PollingEventRequest<DateMemory> { Memory = memory };
+        var memory = new DateAndProcessedIdsMemory { LastInteractionDate = new DateTime(2026, 02, 19, 10, 0, 0, DateTimeKind.Utc) };
+        var request = new PollingEventRequest<DateAndProcessedIdsMemory> { Memory = memory };
         var category = new CategoryFilterRequest 
         { 
             //GroupName = "Blackbird", 

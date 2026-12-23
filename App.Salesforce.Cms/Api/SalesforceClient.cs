@@ -1,5 +1,6 @@
 ﻿using App.Salesforce.Cms.Constants;
 using Apps.Salesforce.Cms.Models.Utility.Error;
+using Apps.Salesforce.Cms.Models.Utility.Wrappers;
 using Blackbird.Applications.Sdk.Common.Authentication;
 using Blackbird.Applications.Sdk.Common.Exceptions;
 using Blackbird.Applications.Sdk.Utils.Extensions.Sdk;
@@ -24,6 +25,14 @@ public class SalesforceClient(IEnumerable<AuthenticationCredentialsProvider> cre
         return new Uri($"https://{domainName}.my.salesforce.com");
     }
 
+    public async Task<List<T>> ExecuteQuery<T>(string query)
+    {
+        string endpoint = $"services/data/v57.0/query?q={Uri.EscapeDataString(query)}";
+        var request = new SalesforceRequest(endpoint, Method.Get, creds);
+        var response = await ExecuteWithErrorHandling<RecordWrapper<T>>(request);
+        return response?.Records?.ToList() ?? [];
+    }
+    
     public override async Task<T> ExecuteWithErrorHandling<T>(RestRequest request)
     {
         string content = (await ExecuteWithErrorHandling(request)).Content;

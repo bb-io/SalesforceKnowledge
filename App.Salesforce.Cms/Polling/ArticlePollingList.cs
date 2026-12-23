@@ -1,11 +1,14 @@
 ﻿using RestSharp;
 using Apps.Salesforce.Cms.Api;
+using Apps.Salesforce.Cms.Extensions;
+using Apps.Salesforce.Cms.Helper;
 using Apps.Salesforce.Cms.Models.Dtos;
 using Apps.Salesforce.Cms.Models.Requests;
 using Apps.Salesforce.Cms.Models.Responses;
 using Apps.Salesforce.Cms.Models.Utility.Wrappers;
 using Apps.Salesforce.Cms.Polling.Models;
 using Blackbird.Applications.SDK.Blueprints;
+using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Polling;
 using Blackbird.Applications.Sdk.Common.Invocation;
 
@@ -16,158 +19,98 @@ public class ArticlePollingList(InvocationContext invocationContext) : Salesforc
 {
     private const int VisibilityBatchSize = 100;
 
-    [PollingEvent("On articles created or updated", "Triggered when articles are created or updated")]
-    public async Task<PollingEventResponse<DateMemory, SearchMasterArticlesResponse>> OnArticlesUpdated(
-        PollingEventRequest<DateMemory> request)
+    [MultipleEvents, PollingEvent("On article created or updated", "Triggered when an article is created or updated")]
+    public async Task<PollingEventResponse<DateAndProcessedIdsMemory, List<MasterArticleDto>>> OnArticlesUpdated(
+        PollingEventRequest<DateAndProcessedIdsMemory> request)
     {
-        if (request.Memory == null)
+        if (request.Memory is null)
+            return new() { FlyBird = false, Memory = new() { LastInteractionDate = DateTime.UtcNow } };
+
+        string query = $"""
+                        SELECT 
+                            KnowledgeArticleId, LastModifiedDate
+                        FROM 
+                            Knowledge__kav 
+                        WHERE 
+                            LastModifiedDate >= {request.Memory.LastInteractionDate.ToSoqlDate()} AND 
+                            IsLatestVersion = true
+                        ORDER BY LastModifiedDate ASC
+                        LIMIT 2000
+                        """;
+        
+        var versions = await Client.ExecuteQuery<ArticleVersionDto>(query);
+        
+        // An article can have several updated versions (one per lang). Keep only the latest date
+        var updatedArticles = versions
+            .Where(x => !string.IsNullOrWhiteSpace(x.KnowledgeArticleId))
+            .GroupBy(x => x.KnowledgeArticleId)
+            .Select(g => (Id: g.Key, LastModifiedDate: g.Max(x => x.LastModifiedDate)));
+
+        var (batch, memory) = updatedArticles.TakeNextBatch(request.Memory, x => x.LastModifiedDate, x => x.Id);
+        var articles = await FetchMasterArticles(batch.Select(x => x.Id));
+        
+        return new()
         {
-            return new PollingEventResponse<DateMemory, SearchMasterArticlesResponse>
-            {
-                FlyBird = false,
-                Memory = new DateMemory { LastInteractionDate = DateTime.UtcNow }
-            };
-        }
-
-        string dateFilter = request.Memory.LastInteractionDate.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-        string versionQuery = $"""
-            SELECT 
-                KnowledgeArticleId 
-            FROM 
-                Knowledge__kav 
-            WHERE 
-                LastModifiedDate > {dateFilter} AND 
-                IsLatestVersion = true
-            ORDER BY LastModifiedDate DESC
-            LIMIT 200
-            """;
-
-        string versionEndpoint = $"services/data/v57.0/query?q={Uri.EscapeDataString(versionQuery)}";
-        var versionRequest = new SalesforceRequest(versionEndpoint, Method.Get, Creds);
-        var versionResponse = await Client.ExecuteWithErrorHandling<RecordWrapper<ArticleVersionDto>>(versionRequest);
-
-        var updatedMasterIds = versionResponse?.Records?
-            .Select(v => v.KnowledgeArticleId)
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .Distinct()
-            .ToList() ?? [];
-
-        if (updatedMasterIds.Count == 0)
-        {
-            return new PollingEventResponse<DateMemory, SearchMasterArticlesResponse>
-            {
-                FlyBird = false,
-                Memory = new DateMemory { LastInteractionDate = DateTime.UtcNow }
-            };
-        }
-
-        string idsString = string.Join(",", updatedMasterIds.Select(id => $"'{id}'"));
-        string masterQuery = $"""
-            SELECT 
-                FIELDS(ALL) 
-            FROM 
-                KnowledgeArticle 
-            WHERE 
-                Id IN ({idsString}) AND 
-                IsDeleted = false
-            LIMIT 200
-            """;
-
-        string masterEndpoint = $"services/data/v57.0/query?q={Uri.EscapeDataString(masterQuery)}";
-        var masterRequest = new SalesforceRequest(masterEndpoint, Method.Get, Creds);
-        var masterResponse = await Client.ExecuteWithErrorHandling<RecordWrapper<MasterArticleDto>>(masterRequest);
-
-        return new PollingEventResponse<DateMemory, SearchMasterArticlesResponse>
-        {
-            FlyBird = masterResponse.Records.Any(),
-            Memory = new DateMemory { LastInteractionDate = DateTime.UtcNow },
-            Result = new SearchMasterArticlesResponse(masterResponse.Records.ToList())
+            FlyBird = articles.Count > 0,
+            Result = articles,
+            Memory = memory
         };
     }
 
-    [PollingEvent("On articles created", "Triggered when articles are created")]
-    public async Task<PollingEventResponse<DateMemory, SearchMasterArticlesResponse>> OnArticlesCreated(
-        PollingEventRequest<DateMemory> request)
+    [MultipleEvents, PollingEvent("On article created", "Triggered when an article is created")]
+    public async Task<PollingEventResponse<DateAndProcessedIdsMemory, List<MasterArticleDto>>> OnArticlesCreated(
+        PollingEventRequest<DateAndProcessedIdsMemory> request)
     {
-        if (request.Memory == null)
+        if (request.Memory is null)
+            return new() { FlyBird = false, Memory = new() { LastInteractionDate = DateTime.UtcNow } };
+        
+        string query = $"""
+                        SELECT 
+                            Id, CreatedDate
+                        FROM 
+                            KnowledgeArticle 
+                        WHERE 
+                            CreatedDate >= {request.Memory.LastInteractionDate.ToSoqlDate()} AND 
+                            IsDeleted = false
+                        ORDER BY CreatedDate ASC
+                        LIMIT 2000
+                        """;
+        
+        var createdArticles = await Client.ExecuteQuery<MasterArticleDto>(query);
+        
+        var (batch, memory) = createdArticles.TakeNextBatch(request.Memory, x => x.CreatedDate, x => x.ContentId);
+        var articles = await FetchMasterArticles(batch.Select(x => x.ContentId));
+        
+        return new()
         {
-            return new PollingEventResponse<DateMemory, SearchMasterArticlesResponse>
-            {
-                FlyBird = false,
-                Memory = new DateMemory { LastInteractionDate = DateTime.UtcNow },
-                Result = new SearchMasterArticlesResponse([])
-            };
-        }
-
-        string dateFilter = request.Memory.LastInteractionDate.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-
-        string query =
-            $"""
-            SELECT 
-                FIELDS(ALL) 
-            FROM KnowledgeArticle 
-            WHERE 
-                CreatedDate > {dateFilter} AND 
-                IsDeleted = false 
-            ORDER BY CreatedDate DESC 
-            LIMIT 200
-            """;
-        string endpoint = $"services/data/v57.0/query?q={Uri.EscapeDataString(query)}";
-
-        var masterRequest = new SalesforceRequest(endpoint, Method.Get, Creds);
-        var masterResponse = await Client.ExecuteWithErrorHandling<RecordWrapper<MasterArticleDto>>(masterRequest);
-
-        return new PollingEventResponse<DateMemory, SearchMasterArticlesResponse>
-        {
-            FlyBird = masterResponse.Records.Any(),
-            Memory = new DateMemory { LastInteractionDate = DateTime.UtcNow },
-            Result = new SearchMasterArticlesResponse(masterResponse.Records.ToList())
+            FlyBird = articles.Count > 0,
+            Result = articles,
+            Memory = memory
         };
     }
 
-    [BlueprintEventDefinition(BlueprintEvent.ContentCreatedOrUpdatedMultiple)]
-    [PollingEvent("On article published", "Triggered when articles are published")]
-    public async Task<PollingEventResponse<DateMemory, SearchArticlesResponse>> OnPublishedArticlesCreated(
-        PollingEventRequest<DateMemory> request,
+    [MultipleEvents, BlueprintEventDefinition(BlueprintEvent.ContentCreatedOrUpdated)]
+    [PollingEvent("On article published", "Triggered when an article is published")]
+    public async Task<PollingEventResponse<DateAndProcessedIdsMemory, List<ArticleDto>>> OnPublishedArticlesCreated(
+        PollingEventRequest<DateAndProcessedIdsMemory> request,
         [PollingEventParameter] CategoryFilterRequest category,
         [PollingEventParameter] VisibilityFilterRequest visibility)
     {
-        var pollingStart = DateTime.UtcNow;
-        
-        if (request.Memory == null)
-        {
-            return new PollingEventResponse<DateMemory, SearchArticlesResponse>
-            {
-                FlyBird = false,
-                Memory = new DateMemory { LastInteractionDate = pollingStart },
-                Result = new SearchArticlesResponse([])
-            };
-        }
+        if (request.Memory is null)
+            return new() { FlyBird = false, Memory = new() { LastInteractionDate = DateTime.UtcNow } };
 
         var langEndpoint = "/services/data/v57.0/knowledgeManagement/settings";
         var langRequest = new SalesforceRequest(langEndpoint, Method.Get, Creds);
         var languageDetails = await Client.ExecuteWithErrorHandling<KnowledgeSettingsDto>(langRequest);
         var locale = languageDetails?.DefaultLanguage ?? "en_US";
 
-        var publishedArticles = await FetchPublishedArticles(locale, request.Memory.LastInteractionDate);
-        var recentArticles = publishedArticles
-            .GroupBy(a => a.Id)
-            .Select(g => g.OrderByDescending(x => x.LastPublishedDate).First())
-            .ToList();
+        var publishedArticles = await FetchPublishedArticles(locale, request.Memory.LastInteractionDate.ToUniversalTime());
+        var recentArticles = publishedArticles.GroupBy(a => a.Id).Select(g => g.OrderByDescending(x => x.LastPublishedDate).First());
+        
+        var (batch, memory) = recentArticles.TakeNextBatch(request.Memory, x => x.LastPublishedDate, x => x.Id);
 
-        if (recentArticles.Count == 0)
-        {
-            return new PollingEventResponse<DateMemory, SearchArticlesResponse>
-            {
-                FlyBird = false,
-                Memory = new DateMemory { LastInteractionDate = pollingStart },
-                Result = new SearchArticlesResponse([])
-            };
-        }
-
-        var idsForVisibility = recentArticles.Select(a => a.Id).ToArray();
-        var visMap = await LoadVisibilityByArticleIdAsync(idsForVisibility, locale);
-        var visibilityFiltered = recentArticles.Select(a =>
+        var visMap = await LoadVisibilityByArticleIdAsync(batch.Select(a => a.Id), locale);
+        var visibilityFiltered = batch.Select(a =>
         {
             if (visMap.TryGetValue(a.Id, out var v))
             {
@@ -213,15 +156,13 @@ public class ArticlePollingList(InvocationContext invocationContext) : Salesforc
                     !string.IsNullOrEmpty(cg.GroupName) && excludedGroups.Contains(cg.GroupName)));
         }
 
-        var records = visibilityFiltered
-            .Select(a => new ArticleDto(a, locale))
-            .ToList();
+        var records = visibilityFiltered.Select(a => new ArticleDto(a, locale)).ToList();
 
-        return new PollingEventResponse<DateMemory, SearchArticlesResponse>
+        return new()
         {
-            FlyBird = records.Count != 0,
-            Memory = new DateMemory { LastInteractionDate = pollingStart },
-            Result = new SearchArticlesResponse(records)
+            FlyBird = records.Count > 0,
+            Result = records,
+            Memory = memory
         };
     }
 
@@ -264,9 +205,9 @@ public class ArticlePollingList(InvocationContext invocationContext) : Salesforc
 
             articles
                 .AddRange(response.Articles
-                .Where(x => !string.IsNullOrWhiteSpace(x.Id) && x.LastPublishedDate > since));
+                .Where(x => !string.IsNullOrWhiteSpace(x.Id) && x.LastPublishedDate >= since));
             
-            if (response.Articles.Min(x => x.LastPublishedDate) <= since)
+            if (response.Articles.Min(x => x.LastPublishedDate) < since)
                 break;
 
             endpoint = response.NextPageUrl;
@@ -321,5 +262,25 @@ public class ArticlePollingList(InvocationContext invocationContext) : Salesforc
             .Where(x => !string.IsNullOrWhiteSpace(x.KnowledgeArticleId))
             .GroupBy(x => x.KnowledgeArticleId)
             .ToDictionary(g => g.Key, g => g.First()) ?? [];
+    }
+    
+    private async Task<List<MasterArticleDto>> FetchMasterArticles(IEnumerable<string> articleIds)
+    {
+        string ids = string.Join(",", articleIds.Select(id => $"'{id}'"));
+        if (string.IsNullOrEmpty(ids))
+            return [];
+
+        string query = $"""
+                        SELECT 
+                            FIELDS(ALL) 
+                        FROM 
+                            KnowledgeArticle 
+                        WHERE 
+                            Id IN ({ids}) AND 
+                            IsDeleted = false
+                        LIMIT 200
+                        """;
+
+        return await Client.ExecuteQuery<MasterArticleDto>(query);
     }
 }

@@ -87,4 +87,7 @@ public class ArticleVersionDto
 
     [Display("Assigned by ID")]
     public string AssignedById { get; set; }
+    
+    [Display("Last modified date")]
+    public DateTime LastModifiedDate { get; set; }
 }
