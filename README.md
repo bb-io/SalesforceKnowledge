@@ -59,9 +59,9 @@ Once the connected app is created, you can get the Client ID (consumer key) and 
 
 ### Articles
 
-- **On articles created or updated** Triggered when articles are created or updated
-- **On articles created** Triggered when articles are created
-- **On article published** Triggered when articles are published
+- **On article created or updated** Triggered when an article is created or updated.
+- **On article created** Triggered when an article is created.
+- **On article published** Triggered when an article is published.
 
 ## Feedback
 

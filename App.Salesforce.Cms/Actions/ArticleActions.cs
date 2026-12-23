@@ -9,7 +9,6 @@ using Apps.Salesforce.Cms.Models.Identifiers;
 using Apps.Salesforce.Cms.Models.Requests;
 using Apps.Salesforce.Cms.Models.Responses;
 using Apps.Salesforce.Cms.Models.Utility.Wrappers;
-using Apps.Salesforce.Cms.Utils;
 using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Actions;
 using Blackbird.Applications.Sdk.Common.Exceptions;
@@ -334,9 +333,7 @@ public class ArticleActions(InvocationContext invocationContext, IFileManagement
             fieldsToUpdate.Add(fieldName, text);
         }
 
-        await ErrorHandler.ExecuteWithErrorHandling(() =>
-            UpdateMultipleArticleFields(articleId, input.Locale, fieldsToUpdate, input.Publish)
-        );
+        await UpdateMultipleArticleFields(articleId, input.Locale, fieldsToUpdate, input.Publish);
         
         var result = new UploadArticleResponse();
 
